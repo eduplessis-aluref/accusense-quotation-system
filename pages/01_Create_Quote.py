@@ -659,11 +659,7 @@ else:
 
         if not st.session_state.current_quote_number:
 
-            quote_number = generate_quote_number(
-                st.session_state.salesperson
-            )
-
-            st.session_state.current_quote_number = quote_number
+            quote_number = "Not generated yet"
 
         else:
 
@@ -1132,6 +1128,18 @@ if st.session_state.quote_items:
                 st.stop()
 
             if not approve_quote:
+            
+                if not st.session_state.current_quote_number:
+
+                    quote_number = generate_quote_number(
+                        st.session_state.salesperson
+                    )
+
+                    st.session_state.current_quote_number = quote_number
+
+                else:
+
+                    quote_number = st.session_state.current_quote_number
 
                 saved_json_path = save_quote_json(
                     quote_number=quote_number,
@@ -1185,7 +1193,18 @@ if st.session_state.quote_items:
                     current_user.get("Signature File", "")
                 ).strip()
                 
-                
+                if not st.session_state.current_quote_number:
+
+                    quote_number = generate_quote_number(
+                        st.session_state.salesperson
+                    )
+
+                    st.session_state.current_quote_number = quote_number
+
+                else:
+
+                    quote_number = st.session_state.current_quote_number
+                    
                 pdf_path = generate_pdf(
                     quote_number=quote_number,
                     customer=customer_name,
@@ -1203,17 +1222,7 @@ if st.session_state.quote_items:
                     signature_file=signature_file,
                     quote_output_type=quote_output_type,
                 )
-                
-                drive_link = gs.upload_pdf_to_drive(
-                    pdf_path,
-                    quote_number
-                )
-
-                if drive_link:
-                    st.success(
-                        "PDF uploaded to Google Drive"
-                    )
-    
+                                 
                 drive_link = gs.upload_pdf_to_drive(
                     pdf_path,
                     quote_number
