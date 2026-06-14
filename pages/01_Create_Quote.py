@@ -1053,9 +1053,12 @@ if st.session_state.quote_items:
         approve_quote = True
 
 
-    approval_status = gs.get_quote_approval_status(
-        quote_number
-    )
+    approval_status = None
+
+    if quote_number != "Not generated yet":
+        approval_status = gs.get_quote_approval_status(
+            quote_number
+        )
 
     if approval_status:
 
