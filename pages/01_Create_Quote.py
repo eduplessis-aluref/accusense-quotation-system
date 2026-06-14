@@ -702,11 +702,7 @@ if st.session_state.get("loaded_existing_quote", False):
 
         if st.button("Create Revision"):
 
-            quote_number, revision = generate_revision_quote_number(
-                st.session_state.base_quote_number
-            )
-
-            st.session_state.current_quote_number = quote_number
+            st.session_state.current_quote_number = ""
             st.session_state.revision_mode = True
             st.session_state.loaded_existing_quote = False
 
@@ -990,6 +986,7 @@ if st.session_state.quote_items:
     quote_output_type = st.radio(
         "Select quote format",
         ["Summarized Quote","Detailed Quote"],
+        index=0,
         horizontal=True,
         key="quote_output_type"
     )
