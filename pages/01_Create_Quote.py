@@ -13,6 +13,7 @@ from modules.quote_logic import (
     save_quote_json,
     load_saved_quotes,
     load_quote_json,
+    quote_exists,
 )
 
 from modules.pdf_generator import generate_pdf
@@ -40,7 +41,7 @@ if st.sidebar.button("🔄 Refresh Google Sheets", use_container_width=True):
 
 
 os.makedirs("output/PDFs", exist_ok=True)
-os.makedirs("output/quotes", exist_ok=True)
+os.makedirs("output/Quotes", exist_ok=True)
 
 
 @st.cache_data(ttl=300)
@@ -82,6 +83,7 @@ def safe_float(value, default=0):
 
 defaults = {
     "quote_items": [],
+    "editor_epoch": 0,
     "saved_monitoring_rows": [],
     "loaded_quote_number": "",
     "base_quote_number": "",
@@ -101,109 +103,6 @@ for key, value in defaults.items():
     if key not in st.session_state:
         st.session_state[key] = value
 
-
-try:
-    products_df = get_cached_products()
-    terms = get_cached_terms()
-    templates_df = get_cached_templates()
-
-except Exception as e:
-    import traceback
-
-    st.error(str(e))
-    st.code(traceback.format_exc())
-    st.stop()
-
-
-if products_df.empty:
-    st.error("No products found in Google Sheet.")
-    st.stop()
-
-
-required_columns = [
-    "Product ID",
-    "Identification",
-    "Short Name",
-    "Description",
-    "UOM",
-    "Selling Price",
-    "Billing",
-    "Final Cost before profit",
-]
-
-missing_columns = [
-    col for col in required_columns
-    if col not in products_df.columns
-]
-
-if missing_columns:
-    st.error(f"Missing columns in Products sheet: {missing_columns}")
-    st.write("Current columns found:")
-    st.write(list(products_df.columns))
-    st.stop()
-
-
-products_df["Identification"] = (
-    products_df["Identification"]
-    .fillna("General")
-    .astype(str)
-    .str.strip()
-    .replace("", "General")
-)
-
-products_df["Short Name"] = (
-    products_df["Short Name"]
-    .fillna("")
-    .astype(str)
-    .str.strip()
-)
-
-products_df["Description"] = (
-    products_df["Description"]
-    .fillna("")
-    .astype(str)
-    .str.strip()
-)
-
-products_df["UOM"] = (
-    products_df["UOM"]
-    .fillna("")
-    .astype(str)
-    .str.strip()
-)
-
-products_df["Billing"] = (
-    products_df["Billing"]
-    .fillna("")
-    .astype(str)
-    .str.strip()
-)
-
-products_df["Selling Price"] = (
-    products_df["Selling Price"]
-    .astype(str)
-    .str.replace(",", "", regex=False)
-    .str.replace("R", "", regex=False)
-    .str.strip()
-)
-
-products_df["Selling Price"] = pd.to_numeric(
-    products_df["Selling Price"],
-    errors="coerce"
-).fillna(0)
-
-products_df["Final Cost before profit"] = (
-    products_df["Final Cost before profit"]
-    .astype(str)
-    .str.replace(",", "", regex=False)
-    .str.replace("R", "", regex=False)
-    .str.strip()
-)
-
-products_df["Final Cost before profit"] = pd.to_numeric(
-    products_df["Final Cost before profit"],
-    errors="coerce"
-).fillna(0)
 
 def calculate_line_values(product, qty, discount):
     unit_price = float(product["Selling Price"])
@@ -301,19 +200,37 @@ def recalculate_quote_df(df):
 
 
 def quote_already_saved(quote_number):
-    json_path = os.path.join(
-        "output",
-        "quotes",
-        f"{quote_number}.json"
-    )
+    return quote_exists(quote_number)
 
-    pdf_path = os.path.join(
-        "output",
-        "PDFs",
-        f"{quote_number}.pdf"
-    )
 
-    return os.path.exists(json_path) or os.path.exists(pdf_path)
+def find_original_pdf(quote_number):
+    # Unlike the legacy download helper, API errors must not be
+    # interpreted as proof that no PDF exists.
+    drive = gs.build("drive", "v3", credentials=gs.creds)
+    filename = (str(quote_number) + ".pdf").replace("\\", "\\\\").replace("'", "\\'")
+    result = drive.files().list(
+        q=(f"'{gs.QUOTE_DRIVE_FOLDER_ID}' in parents "
+           f"and name = '{filename}' and mimeType = 'application/pdf' and trashed = false"),
+        fields="nextPageToken, files(id, webViewLink)", page_size=100,
+        supportsAllDrives=True, includeItemsFromAllDrives=True
+    ).execute()
+    files = result.get("files", [])
+    if len(files) > 1 or result.get("nextPageToken"):
+        raise ValueError("Multiple original PDFs found. Contact the administrator.")
+    return files[0] if files else None
+
+
+def record_issued_pdf(quote_number, link):
+    sheet = gs.get_worksheet("QuoteRegister")
+    rows = sheet.get_all_values()
+    headers = rows[0]
+    number_col = headers.index("Quote Number")
+    pdf_col = headers.index("PDF Path") + 1
+    matches = [i for i, row in enumerate(rows[1:], 2)
+               if len(row) > number_col and row[number_col].strip() == quote_number]
+    if len(matches) != 1:
+        raise ValueError("Expected exactly one quotation register entry.")
+    sheet.update_cell(matches[0], pdf_col, link)
 
 
 def add_annual_monitoring_fee(df):
@@ -450,42 +367,10 @@ def load_template_into_quote(template_name):
     return True
 
 
-query_template = st.query_params.get(
-    "template",
-    ""
-)
-
-session_template = st.session_state.get(
-    "selected_template_from_dashboard",
-    ""
-)
-
-template_to_load = (
-    session_template
-    or query_template
-)
-
-if (
-    template_to_load
-    and not st.session_state.dashboard_template_loaded
-):
-
-    st.session_state.dashboard_template_loaded = bool(
-        load_template_into_quote(template_to_load)
-    )
-
-    if (
-        "selected_template_from_dashboard"
-        in st.session_state
-    ):
-        del st.session_state[
-            "selected_template_from_dashboard"
-        ]
-
-
 st.sidebar.header("Quote Options")
 
 if st.sidebar.button("Clear Current Quote"):
+    st.session_state.editor_epoch += 1
 
     st.session_state.quote_items = []
     st.session_state.saved_monitoring_rows = []
@@ -495,7 +380,8 @@ if st.sidebar.button("Clear Current Quote"):
     st.session_state.loaded_existing_quote = False
     st.session_state.dashboard_template_loaded = False
     st.session_state.current_quote_number = ""
-
+    st.session_state.pop("selected_template_from_dashboard", None)
+    st.query_params.pop("template", None)
     st.rerun()
 
 
@@ -514,6 +400,7 @@ if st.sidebar.button("Load Quote"):
             selected_saved_quote
         )
 
+        st.session_state.editor_epoch += 1
         st.session_state.quote_items = (
             quote_data.get("items", [])
         )
@@ -579,6 +466,9 @@ if st.sidebar.button("Load Quote"):
         st.session_state.current_quote_number = loaded_quote_number
         st.session_state.revision_mode = False
         st.session_state.loaded_existing_quote = True
+        st.session_state.dashboard_template_loaded = True
+        st.session_state.pop("selected_template_from_dashboard", None)
+        st.query_params.pop("template", None)
 
         st.success(
             f"Loaded quote: {selected_saved_quote}"
@@ -633,44 +523,237 @@ else:
 st.sidebar.write("### Quote Number")
 st.sidebar.success(quote_number)
 
-if st.session_state.get("loaded_existing_quote", False):
+# Saved quotations never reach the editable form below.
+if st.session_state.loaded_existing_quote or quote_already_saved(quote_number):
+    try:
+        original = load_quote_json(quote_number)
+        approval = gs.get_quote_approval_status(quote_number) or {}
+        status = str(approval.get("Status", "")).strip().lower()
+        # Read approval records directly as the legacy helper suppresses errors.
+        approvals = gs.load_approval_requests()
+        if not approvals.empty:
+            matches = approvals[approvals["Quote Number"].astype(str).str.strip() == quote_number]
+            if not matches.empty:
+                status = str(matches.iloc[-1]["Status"]).strip().lower()
+        archived = find_original_pdf(quote_number)
+    except Exception as exc:
+        st.error(f"Cannot verify saved quotation: {exc}")
+        st.stop()
 
-    col_existing_1, col_existing_2 = st.columns(2)
+    st.header(f"Existing Quotation: {quote_number}")
+    st.info("Read only — create a revision to make changes.")
+    st.caption(f"Original date: {original.get('date_created', '')}")
+    for label, field in [("Customer", "customer_name"), ("Company", "company_name"),
+                         ("Site", "site_name"), ("Salesperson", "salesperson")]:
+        st.write(f"**{label}:** {original.get(field, '')}")
+    original_df = pd.DataFrame(original.get("items", []))
+    visible = [c for c in ["Identification", "Product", "Description", "UOM", "Billing",
+                            "Qty", "Discount", "Unit Price", "Total"] if c in original_df.columns]
+    st.dataframe(original_df[visible], hide_index=True, use_container_width=True)
+    for col, label, field in zip(st.columns(3), ["Subtotal", "VAT", "Grand Total"],
+                                  ["subtotal", "vat", "total"]):
+        col.metric(label, f"R {safe_float(original.get(field)):,.2f}")
 
-    with col_existing_1:
+    if status == "pending":
+        st.warning("Awaiting approval. Printing and editing are disabled.")
+    elif status == "rejected":
+        st.error("Quotation rejected. Create a revision to resubmit.")
+    elif archived:
+        try:
+            pdf_bytes = gs.download_quote_pdf(quote_number)
+            if not pdf_bytes or not pdf_bytes.startswith(b"%PDF-"):
+                raise ValueError("Original PDF could not be downloaded.")
+            st.download_button("Reprint Original PDF", pdf_bytes,
+                               file_name=f"{quote_number}.pdf", mime="application/pdf")
+        except Exception as exc:
+            st.error(str(exc))
+    elif original.get("pdf_path"):
+        st.error("The issued PDF is missing from Google Drive. Do not regenerate it; contact the administrator.")
+    elif status == "approved":
+        st.success("Approved — awaiting first PDF.")
+        st.warning("Historical terms, contact details and output format were not fully saved. Verify these before first issue.")
+        fmt = st.radio("Quote format", ["Summarized Quote", "Detailed Quote"], key="approved_format")
+        phone = st.text_input("Original salesperson phone", value=original.get("salesperson_phone", ""))
+        email = st.text_input("Original salesperson email", value=original.get("salesperson_email", ""))
+        first_terms = get_cached_terms()
+        st.write("Terms to be used:", first_terms.replace("<br/>", "\n"))
+        confirm = st.checkbox("I verified the original contact details, terms and output format.")
+        if st.button("Generate first approved PDF", disabled=not confirm or original_df.empty):
+            try:
+                if find_original_pdf(quote_number):
+                    st.rerun()
+                users = gs.load_users()
+                matches = users[users["Name"].astype(str).str.strip() == str(original.get("salesperson", "")).strip()]
+                if len(matches) != 1:
+                    raise ValueError("Cannot uniquely identify original salesperson for signature.")
+                signature = str(matches.iloc[0].get("Signature File", "")).strip()
+                pdf_path = generate_pdf(
+                    quote_number=quote_number, customer=original.get("customer_name", ""),
+                    company=original.get("company_name", ""), site=original.get("site_name", ""),
+                    customer_email=original.get("customer_email", ""), salesperson=original.get("salesperson", ""),
+                    salesperson_phone=phone, salesperson_email=email, quote_df=normalise_quote_df(original_df.copy()),
+                    subtotal=safe_float(original.get("subtotal")), vat=safe_float(original.get("vat")),
+                    total=safe_float(original.get("total")), terms=first_terms,
+                    signature_file=signature, quote_output_type=fmt)
+                link = gs.upload_pdf_to_drive(pdf_path, quote_number)
+                if not link:
+                    raise RuntimeError("Drive upload not confirmed. Check archive before retrying.")
+                record_issued_pdf(quote_number, link)
+                st.rerun()
+            except Exception as exc:
+                st.error(f"First issue failed: {exc}")
+    else:
+        st.error("No original PDF or confirmed approval found. Contact the administrator.")
 
-        existing_pdf_path = os.path.join(
-            "output",
-            "PDFs",
-            f"{quote_number}.pdf"
-        )
-
-        if os.path.exists(existing_pdf_path):
-
-            with open(existing_pdf_path, "rb") as f:
-
-                st.download_button(
-                    "⬇ Download Existing PDF",
-                    f,
-                    file_name=f"{quote_number}.pdf",
-                    mime="application/pdf",
-                )
-
-        else:
-
-            st.warning(
-                "Existing PDF file was not found. You can regenerate it below if needed."
-            )
-
-    with col_existing_2:
-
+    if status != "pending" and (archived or original.get("pdf_path") or status == "rejected"):
         if st.button("Create Revision"):
-
+            st.session_state.editor_epoch += 1
+            st.session_state.quote_items = original.get("items", [])
+            for field in ("customer_name", "company_name", "site_name", "salesperson", "salesperson_phone", "salesperson_email"):
+                st.session_state[field] = safe_text(original.get(field, ""))
+            st.session_state.base_quote_number = original["base_quote_number"]
             st.session_state.current_quote_number = ""
-            st.session_state.revision_mode = True
             st.session_state.loaded_existing_quote = False
-
+            st.session_state.revision_mode = True
+            st.session_state.dashboard_template_loaded = True
             st.rerun()
+    st.stop()
+
+
+try:
+    products_df = get_cached_products()
+    terms = get_cached_terms()
+    templates_df = get_cached_templates()
+
+except Exception as e:
+    import traceback
+
+    st.error(str(e))
+    st.code(traceback.format_exc())
+    st.stop()
+
+
+if products_df.empty:
+    st.error("No products found in Google Sheet.")
+    st.stop()
+
+
+required_columns = [
+    "Product ID",
+    "Identification",
+    "Short Name",
+    "Description",
+    "UOM",
+    "Selling Price",
+    "Billing",
+    "Final Cost before profit",
+]
+
+missing_columns = [
+    col for col in required_columns
+    if col not in products_df.columns
+]
+
+if missing_columns:
+    st.error(f"Missing columns in Products sheet: {missing_columns}")
+    st.write("Current columns found:")
+    st.write(list(products_df.columns))
+    st.stop()
+
+
+products_df["Identification"] = (
+    products_df["Identification"]
+    .fillna("General")
+    .astype(str)
+    .str.strip()
+    .replace("", "General")
+)
+
+products_df["Short Name"] = (
+    products_df["Short Name"]
+    .fillna("")
+    .astype(str)
+    .str.strip()
+)
+
+products_df["Description"] = (
+    products_df["Description"]
+    .fillna("")
+    .astype(str)
+    .str.strip()
+)
+
+products_df["UOM"] = (
+    products_df["UOM"]
+    .fillna("")
+    .astype(str)
+    .str.strip()
+)
+
+products_df["Billing"] = (
+    products_df["Billing"]
+    .fillna("")
+    .astype(str)
+    .str.strip()
+)
+
+products_df["Selling Price"] = (
+    products_df["Selling Price"]
+    .astype(str)
+    .str.replace(",", "", regex=False)
+    .str.replace("R", "", regex=False)
+    .str.strip()
+)
+
+products_df["Selling Price"] = pd.to_numeric(
+    products_df["Selling Price"],
+    errors="coerce"
+).fillna(0)
+
+products_df["Final Cost before profit"] = (
+    products_df["Final Cost before profit"]
+    .astype(str)
+    .str.replace(",", "", regex=False)
+    .str.replace("R", "", regex=False)
+    .str.strip()
+)
+
+products_df["Final Cost before profit"] = pd.to_numeric(
+    products_df["Final Cost before profit"],
+    errors="coerce"
+).fillna(0)
+
+query_template = st.query_params.get(
+    "template",
+    ""
+)
+
+session_template = st.session_state.get(
+    "selected_template_from_dashboard",
+    ""
+)
+
+template_to_load = (
+    session_template
+    or query_template
+)
+
+if (
+    template_to_load
+    and not st.session_state.dashboard_template_loaded
+):
+
+    st.session_state.dashboard_template_loaded = bool(
+        load_template_into_quote(template_to_load)
+    )
+
+    if (
+        "selected_template_from_dashboard"
+        in st.session_state
+    ):
+        del st.session_state[
+            "selected_template_from_dashboard"
+        ]
 
 
 # =====================================================
@@ -679,8 +762,6 @@ if st.session_state.get("loaded_existing_quote", False):
 
 st.header("Quote Details")
 
-st.warning("DEBUG VERSION 03 DEC - TEST 01")
-st.write("Running file:", os.path.abspath(__file__))
 
 customer_col, company_col, site_col = st.columns(3)
 
@@ -748,27 +829,8 @@ with st.expander("📦 Load Solution Template", expanded=False):
 
         if st.button("Load Template Into Quote") and selected_template:
 
-            st.write("Selected template:", selected_template)
+            load_template_into_quote(selected_template)
 
-            st.write("Products available:", len(products_df))
-
-            st.write("Template rows available:", len(templates_df))
-
-            st.write(
-                "Matching template rows:",
-                len(templates_df[
-                    templates_df["Template Name"] == selected_template
-                ])
-            )
-
-            result = load_template_into_quote(selected_template)
-
-            st.write("Load result:", result)
-
-            st.write(
-                "Items in Quote Summary:",
-                len(st.session_state.quote_items)
-            )
     else:
 
         st.info(
@@ -852,7 +914,7 @@ with st.expander("➕ Add Products Manually", expanded=False):
                 discount
             )
 
-            st.write("Selected UOM:", selected.get("UOM", "NOT FOUND"))
+
             
             st.session_state.quote_items.append(
                 {
@@ -904,6 +966,7 @@ if st.session_state.quote_items:
         quote_df,
         use_container_width=True,
         num_rows="dynamic",
+        key=f"quote_editor_{st.session_state.editor_epoch}",
         column_order=[
             "Identification",
             "Product",
@@ -1117,6 +1180,10 @@ if st.session_state.quote_items:
 
                     quote_number = st.session_state.current_quote_number
 
+                if quote_exists(quote_number) or find_original_pdf(quote_number):
+                    st.error("Quotation number already exists. Reload it before proceeding.")
+                    st.stop()
+
                 saved_json_path = save_quote_json(
                     quote_number=quote_number,
                     customer_name=customer_name,
@@ -1154,6 +1221,7 @@ if st.session_state.quote_items:
                         "Quote detail saved for approval review: "
                         f"{saved_json_path}"
                     )
+                    st.rerun()
 
                 else:
 
@@ -1181,6 +1249,9 @@ if st.session_state.quote_items:
 
                     quote_number = st.session_state.current_quote_number
                     
+                if quote_exists(quote_number) or find_original_pdf(quote_number):
+                    raise ValueError("Quotation number already exists. Reload it or create a revision.")
+
                 pdf_path = generate_pdf(
                     quote_number=quote_number,
                     customer=customer_name,
@@ -1204,10 +1275,9 @@ if st.session_state.quote_items:
                     quote_number
                 )
 
-                if drive_link:
-                    st.success(
-                        "PDF uploaded to Google Drive"
-                    )
+                if not drive_link:
+                    raise RuntimeError("Google Drive upload not confirmed. Check archive before retrying.")
+                st.success("PDF uploaded to Google Drive")
 
                 save_quote_json(
                     quote_number=quote_number,
@@ -1222,23 +1292,14 @@ if st.session_state.quote_items:
                     subtotal=subtotal,
                     vat=vat,
                     total=grand_total,
-                    pdf_path=pdf_path,
+                    pdf_path=drive_link,
                 )
 
                 st.success(
                     "Quote saved successfully."
                 )
 
-                if os.path.exists(pdf_path):
-
-                    with open(pdf_path, "rb") as f:
-
-                        st.download_button(
-                            "⬇ Download PDF",
-                            f,
-                            file_name=f"{quote_number}.pdf",
-                            mime="application/pdf",
-                        )
+                st.rerun()
 
             except Exception as e:
 

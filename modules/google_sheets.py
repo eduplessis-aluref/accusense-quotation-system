@@ -644,3 +644,89 @@ def upload_pdf_to_drive(pdf_path, quote_number):
         print(f"Drive upload error: {e}")
 
         return ""
+
+# ============================================================
+# RETRIEVE ORIGINAL QUOTATION PDF FROM GOOGLE DRIVE
+# ============================================================
+
+def download_quote_pdf(quote_number):
+
+    import io
+    from googleapiclient.http import MediaIoBaseDownload
+
+    try:
+
+        quote_number = str(quote_number).strip()
+
+        if not quote_number:
+            return None
+
+        drive_service = build(
+            "drive",
+            "v3",
+            credentials=creds
+        )
+
+        filename = f"{quote_number}.pdf"
+
+        safe_filename = (
+            filename
+            .replace("\\", "\\\\")
+            .replace("'", "\\'")
+        )
+
+        query = (
+            f"'{QUOTE_DRIVE_FOLDER_ID}' in parents "
+            f"and name = '{safe_filename}' "
+            "and mimeType = 'application/pdf' "
+            "and trashed = false"
+        )
+
+        results = drive_service.files().list(
+            q=query,
+            fields="nextPageToken, files(id, name, createdTime)",
+            page_size=100
+        ).execute()
+
+        files = results.get("files", [])
+
+        if not files:
+            return None
+
+        if len(files) > 1 or results.get("nextPageToken"):
+
+            st.error(
+                f"Multiple PDF files exist for {quote_number}. "
+                "Please verify the original quotation in Google Drive."
+            )
+
+            return None
+
+        file_id = files[0]["id"]
+
+        request = drive_service.files().get_media(
+            fileId=file_id
+        )
+
+        file_buffer = io.BytesIO()
+
+        downloader = MediaIoBaseDownload(
+            file_buffer,
+            request
+        )
+
+        done = False
+
+        while not done:
+
+            status, done = downloader.next_chunk()
+
+        return file_buffer.getvalue()
+
+    except Exception as e:
+
+        st.error(
+            f"Unable to retrieve original quotation PDF: {e}"
+        )
+
+        return None
