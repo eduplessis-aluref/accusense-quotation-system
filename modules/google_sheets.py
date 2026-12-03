@@ -1,3 +1,4 @@
+
 import os
 import json
 import streamlit as st
@@ -8,16 +9,26 @@ from google.oauth2.service_account import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
+
+# ============================================================
+# GOOGLE SHEETS CONFIGURATION
+# ============================================================
+
 SPREADSHEET_NAME = "AccuSense Quote Database"
 
-QUOTE_DRIVE_FOLDER_ID = "1jB8i_B3uUW4tQHoQYfyEmgGoq9q1ItRd"
+SPREADSHEET_ID = "16ch_vgWWpf_ZxD64aAWCMUd2TyPJhv-QcCai0m7l3pI"
 
+QUOTE_DRIVE_FOLDER_ID = "1jB8i_B3uUW4tQHoQYfyEmgGoq9q1ItRd"
 
 scope = [
     "https://www.googleapis.com/auth/spreadsheets",
     "https://www.googleapis.com/auth/drive"
 ]
 
+
+# ============================================================
+# GOOGLE CREDENTIALS
+# ============================================================
 
 def get_credentials():
 
@@ -27,12 +38,10 @@ def get_credentials():
             st.secrets["gcp_service_account_json"]
         )
 
-        creds = Credentials.from_service_account_info(
+        return Credentials.from_service_account_info(
             service_account_info,
             scopes=scope
         )
-
-        return creds
 
     if "gcp_service_account" in st.secrets:
 
@@ -40,24 +49,21 @@ def get_credentials():
             st.secrets["gcp_service_account"]
         )
 
-        creds = Credentials.from_service_account_info(
+        return Credentials.from_service_account_info(
             service_account_info,
             scopes=scope
         )
 
-        return creds
-
     if os.path.exists("credentials.json"):
 
-        creds = Credentials.from_service_account_file(
+        return Credentials.from_service_account_file(
             "credentials.json",
             scopes=scope
         )
 
-        return creds
-
     st.error(
-        "Google credentials not found. Add credentials in Streamlit Cloud secrets."
+        "Google credentials not found. "
+        "Add credentials in Streamlit Cloud secrets."
     )
 
     st.stop()
@@ -67,11 +73,27 @@ creds = get_credentials()
 client = gspread.authorize(creds)
 
 
-def load_products():
+# ============================================================
+# DATABASE CONNECTION
+# ============================================================
 
-    sheet = client.open(
-        SPREADSHEET_NAME
-    ).worksheet("Products")
+def get_spreadsheet():
+
+    return client.open_by_key(SPREADSHEET_ID)
+
+
+def get_worksheet(worksheet_name):
+
+    return get_spreadsheet().worksheet(worksheet_name)
+
+
+# ============================================================
+# GENERAL WORKSHEET READER
+# ============================================================
+
+def read_worksheet(worksheet_name):
+
+    sheet = get_worksheet(worksheet_name)
 
     data = sheet.get_all_values()
 
@@ -83,16 +105,143 @@ def load_products():
         for h in data[0]
     ]
 
-    rows = data[1:]
-
     df = pd.DataFrame(
-        rows,
+        data[1:],
         columns=headers
     )
 
+    # Remove completely empty rows
+    df = df.replace(r"^\s*$", pd.NA, regex=True)
     df = df.dropna(how="all")
+    df = df.fillna("")
 
-    if "Selling Price" in df.columns:
+    return df
+
+
+def clean_text_column(df, column):
+
+    if column in df.columns:
+
+        df[column] = (
+            df[column]
+            .fillna("")
+            .astype(str)
+            .str.strip()
+        )
+
+    return df
+
+
+def validate_required_columns(df, required_columns, sheet_name):
+
+    missing_columns = [
+        col for col in required_columns
+        if col not in df.columns
+    ]
+
+    if missing_columns:
+
+        raise ValueError(
+            f"{sheet_name} is missing required columns: "
+            + ", ".join(missing_columns)
+        )
+
+
+# ============================================================
+# LOAD PRODUCTS
+# ============================================================
+
+def load_products():
+
+    try:
+
+        df = read_worksheet("Products")
+
+        required_columns = [
+            "Identification",
+            "Short Name",
+            "Description",
+            "UOM",
+            "Selling Price",
+            "Billing",
+            "Supplier Standard",
+            "Supplier Discount",
+            "Final Cost before profit",
+            "Profit margin %",
+            "Product ID"
+        ]
+
+        validate_required_columns(
+            df,
+            required_columns,
+            "Products"
+        )
+
+        if df.empty:
+            return df
+
+        text_columns = [
+            "Identification",
+            "Short Name",
+            "Description",
+            "UOM",
+            "Billing",
+            "Product ID"
+        ]
+
+        for col in text_columns:
+            df = clean_text_column(df, col)
+
+        # Ignore empty or non-product rows
+        df = df[
+            (df["Short Name"] != "") |
+            (df["Product ID"] != "")
+        ].copy()
+
+        # Standardise Product IDs
+        df["Product ID"] = (
+            df["Product ID"]
+            .str.upper()
+            .str.strip()
+        )
+
+        # Check for missing Product IDs
+        missing_ids = df[
+            df["Product ID"] == ""
+        ]
+
+        if not missing_ids.empty:
+
+            st.error(
+                "Products without Product IDs: "
+                + ", ".join(
+                    missing_ids["Short Name"].tolist()
+                )
+            )
+
+            return pd.DataFrame()
+
+        # Check for duplicate Product IDs
+        duplicate_ids = df[
+            df["Product ID"].duplicated(keep=False)
+        ]
+
+        if not duplicate_ids.empty:
+
+            duplicates = (
+                duplicate_ids["Product ID"]
+                .unique()
+                .tolist()
+            )
+
+            st.error(
+                "Duplicate Product IDs in Products sheet: "
+                + ", ".join(duplicates)
+            )
+
+            return pd.DataFrame()
+
+        # Convert Selling Price to numeric
         df["Selling Price"] = (
             df["Selling Price"]
             .astype(str)
@@ -106,16 +255,134 @@ def load_products():
             errors="coerce"
         ).fillna(0)
 
-    return df
+        return df.reset_index(drop=True)
 
+    except Exception as e:
+
+        st.error(f"Product load error: {e}")
+
+        return pd.DataFrame()
+
+
+# ============================================================
+# LOAD SOLUTION TEMPLATES
+# ============================================================
+
+def load_solution_templates():
+
+    try:
+
+        df = read_worksheet("SolutionTemplates")
+
+        required_columns = [
+            "Template Name",
+            "Line No",
+            "Short Name",
+            "Description",
+            "Qty",
+            "Discount",
+            "Locked",
+            "Product ID"
+        ]
+
+        validate_required_columns(
+            df,
+            required_columns,
+            "SolutionTemplates"
+        )
+
+        if df.empty:
+            return df
+
+        text_columns = [
+            "Template Name",
+            "Short Name",
+            "Description",
+            "Locked",
+            "Product ID"
+        ]
+
+        for col in text_columns:
+            df = clean_text_column(df, col)
+
+        # Remove rows without a template name
+        df = df[
+            df["Template Name"] != ""
+        ].copy()
+
+        # Standardise Product IDs
+        df["Product ID"] = (
+            df["Product ID"]
+            .str.upper()
+            .str.strip()
+        )
+
+        # Check for missing Product IDs
+        missing_ids = df[
+            df["Product ID"] == ""
+        ]
+
+        if not missing_ids.empty:
+
+            affected_templates = (
+                missing_ids["Template Name"]
+                .unique()
+                .tolist()
+            )
+
+            st.error(
+                "Missing Product IDs in solution templates: "
+                + ", ".join(affected_templates)
+            )
+
+            return pd.DataFrame()
+
+        # Convert quantity
+        df["Qty"] = pd.to_numeric(
+            df["Qty"],
+            errors="coerce"
+        ).fillna(1)
+
+        # Convert discount
+        df["Discount"] = pd.to_numeric(
+            df["Discount"]
+            .astype(str)
+            .str.replace("%", "", regex=False)
+            .str.strip(),
+            errors="coerce"
+        ).fillna(0)
+
+        # Convert line number
+        df["Line No"] = pd.to_numeric(
+            df["Line No"],
+            errors="coerce"
+        ).fillna(0)
+
+        df = df.sort_values(
+            by=[
+                "Template Name",
+                "Line No"
+            ]
+        )
+
+        return df.reset_index(drop=True)
+
+    except Exception as e:
+
+        st.error(f"Template load error: {e}")
+
+        return pd.DataFrame()
+
+
+# ============================================================
+# LOAD TERMS AND CONDITIONS
+# ============================================================
 
 def load_terms():
 
     try:
 
-        sheet = client.open(
-            SPREADSHEET_NAME
-        ).worksheet("Terms")
+        sheet = get_worksheet("Terms")
 
         data = sheet.get_all_values()
 
@@ -142,96 +409,9 @@ def load_terms():
         """
 
 
-def load_solution_templates():
-
-    try:
-
-        sheet = client.open(
-            SPREADSHEET_NAME
-        ).worksheet("SolutionTemplates")
-
-        data = sheet.get_all_values()
-
-        if not data:
-            return pd.DataFrame()
-
-        headers = [
-            str(h).strip()
-            for h in data[0]
-        ]
-
-        rows = data[1:]
-
-        df = pd.DataFrame(
-            rows,
-            columns=headers
-        )
-
-        df = df.dropna(how="all")
-
-        required_columns = [
-            "Template Name",
-            "Line No",
-            "Identification",
-            "Short Name",
-            "Qty",
-            "Discount",
-            "Locked"
-        ]
-
-        for col in required_columns:
-
-            if col not in df.columns:
-                df[col] = ""
-
-        df["Template Name"] = (
-            df["Template Name"]
-            .astype(str)
-            .str.strip()
-        )
-
-        df["Identification"] = (
-            df["Identification"]
-            .astype(str)
-            .str.strip()
-        )
-
-        df["Short Name"] = (
-            df["Short Name"]
-            .astype(str)
-            .str.strip()
-        )
-
-        df["Qty"] = pd.to_numeric(
-            df["Qty"],
-            errors="coerce"
-        ).fillna(1)
-
-        df["Discount"] = pd.to_numeric(
-            df["Discount"],
-            errors="coerce"
-        ).fillna(0)
-
-        df["Line No"] = pd.to_numeric(
-            df["Line No"],
-            errors="coerce"
-        ).fillna(0)
-
-        df = df.sort_values(
-            by=[
-                "Template Name",
-                "Line No"
-            ]
-        )
-
-        return df
-
-    except Exception as e:
-
-        print(f"Template load error: {e}")
-
-        return pd.DataFrame()
-
+# ============================================================
+# SAVE QUOTATION
+# ============================================================
 
 def save_quote(
     quote_number,
@@ -246,13 +426,7 @@ def save_quote(
 
     try:
 
-        spreadsheet = client.open(
-            SPREADSHEET_NAME
-        )
-
-        quotes_sheet = spreadsheet.worksheet(
-            "QuoteRegister"
-        )
+        quotes_sheet = get_worksheet("QuoteRegister")
 
         quotes_sheet.append_row([
             quote_number,
@@ -272,38 +446,16 @@ def save_quote(
 
         return False
 
+
+# ============================================================
+# LOAD USERS
+# ============================================================
+
 def load_users():
 
     try:
 
-        sheet = client.open(
-            SPREADSHEET_NAME
-        ).worksheet("Users")
-
-        data = sheet.get_all_values()
-
-        if not data:
-            return pd.DataFrame()
-
-        headers = [
-            str(h).strip()
-            for h in data[0]
-        ]
-
-        rows = data[1:]
-
-        df = pd.DataFrame(
-            rows,
-            columns=headers
-        )
-
-        df = df.dropna(how="all")
-
-        df.columns = (
-            df.columns
-            .astype(str)
-            .str.strip()
-        )
+        df = read_worksheet("Users")
 
         return df
 
@@ -311,7 +463,12 @@ def load_users():
 
         st.error(f"User load error: {e}")
 
-        return pd.DataFrame()        
+        return pd.DataFrame()
+
+
+# ============================================================
+# SAVE APPROVAL REQUEST
+# ============================================================
 
 def save_approval_request(
     quote_number,
@@ -325,11 +482,9 @@ def save_approval_request(
 
     try:
 
-        sheet = client.open(
-            SPREADSHEET_NAME
-        ).worksheet("ApprovalRequests")
-
         from datetime import datetime
+
+        sheet = get_worksheet("ApprovalRequests")
 
         sheet.append_row([
             datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -354,16 +509,23 @@ def save_approval_request(
 
         return False
 
+
+# ============================================================
+# LOAD APPROVAL REQUESTS
+# ============================================================
+
 def load_approval_requests():
 
-    sheet = client.open(
-        SPREADSHEET_NAME
-    ).worksheet("ApprovalRequests")
+    sheet = get_worksheet("ApprovalRequests")
 
     data = sheet.get_all_records()
 
     return pd.DataFrame(data)
 
+
+# ============================================================
+# UPDATE APPROVAL STATUS
+# ============================================================
 
 def update_approval_status(
     row_number,
@@ -374,63 +536,44 @@ def update_approval_status(
 
     from datetime import datetime
 
-    sheet = client.open(
-        SPREADSHEET_NAME
-    ).worksheet("ApprovalRequests")
+    sheet = get_worksheet("ApprovalRequests")
 
-    sheet.update_cell(row_number, 9, status)
-    sheet.update_cell(row_number, 10, approved_by)
+    sheet.update_cell(
+        row_number,
+        9,
+        status
+    )
+
+    sheet.update_cell(
+        row_number,
+        10,
+        approved_by
+    )
+
     sheet.update_cell(
         row_number,
         11,
         datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     )
-    sheet.update_cell(row_number, 12, notes)
+
+    sheet.update_cell(
+        row_number,
+        12,
+        notes
+    )
 
     return True
 
-def load_approval_requests():
 
-    sheet = client.open(
-        SPREADSHEET_NAME
-    ).worksheet("ApprovalRequests")
-
-    data = sheet.get_all_records()
-
-    return pd.DataFrame(data)
-
-
-def update_approval_status(
-    row_number,
-    status,
-    approved_by,
-    notes=""
-):
-
-    from datetime import datetime
-
-    sheet = client.open(
-        SPREADSHEET_NAME
-    ).worksheet("ApprovalRequests")
-
-    sheet.update_cell(row_number, 9, status)
-    sheet.update_cell(row_number, 10, approved_by)
-    sheet.update_cell(
-        row_number,
-        11,
-        datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    )
-    sheet.update_cell(row_number, 12, notes)
-
-    return True   
+# ============================================================
+# GET QUOTE APPROVAL STATUS
+# ============================================================
 
 def get_quote_approval_status(quote_number):
 
     try:
 
-        sheet = client.open(
-            SPREADSHEET_NAME
-        ).worksheet("ApprovalRequests")
+        sheet = get_worksheet("ApprovalRequests")
 
         data = sheet.get_all_records()
 
@@ -440,7 +583,8 @@ def get_quote_approval_status(quote_number):
             return None
 
         matches = df[
-            df["Quote Number"].astype(str) == str(quote_number)
+            df["Quote Number"].astype(str)
+            == str(quote_number)
         ]
 
         if matches.empty:
@@ -459,6 +603,10 @@ def get_quote_approval_status(quote_number):
 
         return None
 
+
+# ============================================================
+# UPLOAD PDF TO GOOGLE DRIVE
+# ============================================================
 
 def upload_pdf_to_drive(pdf_path, quote_number):
 
@@ -493,8 +641,6 @@ def upload_pdf_to_drive(pdf_path, quote_number):
 
     except Exception as e:
 
-        print(
-            f"Drive upload error: {e}"
-        )
+        print(f"Drive upload error: {e}")
 
         return ""

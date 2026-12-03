@@ -82,6 +82,7 @@ def safe_float(value, default=0):
 
 defaults = {
     "quote_items": [],
+    "saved_monitoring_rows": [],
     "loaded_quote_number": "",
     "base_quote_number": "",
     "revision_mode": False,
@@ -120,6 +121,7 @@ if products_df.empty:
 
 
 required_columns = [
+    "Product ID",
     "Identification",
     "Short Name",
     "Description",
@@ -221,6 +223,7 @@ def calculate_line_values(product, qty, discount):
 
 def normalise_quote_df(df):
     required_quote_columns = [
+        "Product ID",
         "Identification",
         "Product",
         "Description",
@@ -333,15 +336,13 @@ def add_annual_monitoring_fee(df):
         return df
 
     monitoring_products = products_df[
-        products_df["Short Name"]
-        .astype(str)
-        .str.strip()
-        == "Monitoring Fee"
+        products_df["Product ID"].astype(str).str.strip().str.upper()
+        == "G-SER-001"
     ]
 
     if monitoring_products.empty:
         st.warning(
-            "Sensors were found, but no product called 'Monitoring Fee' exists in the Products sheet."
+            "Sensors were found, but no monitoring product with ID G-SER-001 exists in the Products sheet."
         )
         return df
 
@@ -360,6 +361,7 @@ def add_annual_monitoring_fee(df):
         monitoring_margin = 0
 
     monitoring_row = {
+        "Product ID": "G-SER-001",
         "Identification": str(
         monitoring_product["Identification"]
     ),
@@ -403,93 +405,49 @@ def load_template_into_quote(template_name):
         st.warning(f"Template not found: {template_name}")
         return
 
-    added_count = 0
+    product_index = products_df.set_index("Product ID", verify_integrity=True)
+    pending_items = []
     missing_items = []
 
     for _, template_row in template_lines.iterrows():
+        product_id = str(template_row["Product ID"]).strip().upper()
+        if not product_id or product_id not in product_index.index:
+            missing_items.append(product_id or "(blank ID)")
+            continue
 
-        identification = str(
-            template_row["Identification"]
-        ).strip()
-
-        short_name = str(
-            template_row["Short Name"]
-        ).strip()
-
+        product = product_index.loc[product_id]
         qty = float(template_row["Qty"])
         discount = float(template_row["Discount"])
         locked = str(template_row["Locked"]).strip()
-
-        matched_products = products_df[
-            (
-                products_df["Identification"]
-                .astype(str)
-                .str.strip()
-                == identification
-            )
-            &
-            (
-                products_df["Short Name"]
-                .astype(str)
-                .str.strip()
-                == short_name
-            )
-        ]
-
-        if matched_products.empty:
-            missing_items.append(
-                f"{identification} - {short_name}"
-            )
-            continue
-
-        product = matched_products.iloc[0]
-
-        (
-            unit_price,
-            cost_price,
-            line_total,
-            line_cost,
-            profit,
-            profit_margin,
-        ) = calculate_line_values(
-            product,
-            qty,
-            discount
+        unit_price, cost_price, line_total, line_cost, profit, profit_margin = (
+            calculate_line_values(product, qty, discount)
         )
-
-        st.session_state.quote_items.append(
-            {
-                "Identification": product["Identification"],
-                "Product": product["Short Name"],
-                "Description": product["Description"],
-                "UOM": product["UOM"],
-                "Billing": product["Billing"],
-                "Qty": qty,
-                "Discount": discount,
-                "Unit Price": unit_price,
-                "Cost Price": cost_price,
-                "Line Cost": line_cost,
-                "Total": line_total,
-                "Profit": profit,
-                "Profit Margin %": profit_margin,
-                "Locked": locked,
-                "Template": template_name,
-            }
-        )
-
-        added_count += 1
-
-    if added_count > 0:
-        st.success(
-            f"Loaded template: {template_name}"
-        )
+        pending_items.append({
+            "Product ID": product_id,
+            "Identification": product["Identification"],
+            "Product": product["Short Name"],
+            "Description": product["Description"],
+            "UOM": product["UOM"],
+            "Billing": product["Billing"],
+            "Qty": qty,
+            "Discount": discount,
+            "Unit Price": unit_price,
+            "Cost Price": cost_price,
+            "Line Cost": line_cost,
+            "Total": line_total,
+            "Profit": profit,
+            "Profit Margin %": profit_margin,
+            "Locked": locked,
+            "Template": template_name,
+        })
 
     if missing_items:
-        st.warning(
-            "These template items were not found "
-            "in Products sheet: "
-            + ", ".join(missing_items)
-        )
+        st.error("Template not loaded. Missing Product IDs: " + ", ".join(missing_items))
+        return False
+
+    st.session_state.quote_items.extend(pending_items)
+    st.success(f"Loaded template: {template_name} ({len(pending_items)} items)")
+    return True
 
 
 query_template = st.query_params.get(
@@ -512,9 +470,9 @@ if (
     and not st.session_state.dashboard_template_loaded
 ):
 
-    load_template_into_quote(template_to_load)
-
-    st.session_state.dashboard_template_loaded = True
+    st.session_state.dashboard_template_loaded = bool(
+        load_template_into_quote(template_to_load)
+    )
 
     if (
         "selected_template_from_dashboard"
@@ -530,6 +488,7 @@ st.sidebar.header("Quote Options")
 if st.sidebar.button("Clear Current Quote"):
 
     st.session_state.quote_items = []
+    st.session_state.saved_monitoring_rows = []
     st.session_state.loaded_quote_number = ""
     st.session_state.base_quote_number = ""
     st.session_state.revision_mode = False
@@ -558,6 +517,11 @@ if st.sidebar.button("Load Quote"):
         st.session_state.quote_items = (
             quote_data.get("items", [])
         )
+
+        st.session_state.saved_monitoring_rows = [
+            row for row in st.session_state.quote_items
+            if str(row.get("Product", "")).strip() == "Annual_Monitoring"
+        ]
 
         st.session_state.customer_name = (
             quote_data.get("customer_name", "")
@@ -715,6 +679,9 @@ if st.session_state.get("loaded_existing_quote", False):
 
 st.header("Quote Details")
 
+st.warning("DEBUG VERSION 03 DEC - TEST 01")
+st.write("Running file:", os.path.abspath(__file__))
+
 customer_col, company_col, site_col = st.columns(3)
 
 with customer_col:
@@ -781,9 +748,27 @@ with st.expander("📦 Load Solution Template", expanded=False):
 
         if st.button("Load Template Into Quote") and selected_template:
 
-            load_template_into_quote(selected_template)
-            st.rerun()
+            st.write("Selected template:", selected_template)
 
+            st.write("Products available:", len(products_df))
+
+            st.write("Template rows available:", len(templates_df))
+
+            st.write(
+                "Matching template rows:",
+                len(templates_df[
+                    templates_df["Template Name"] == selected_template
+                ])
+            )
+
+            result = load_template_into_quote(selected_template)
+
+            st.write("Load result:", result)
+
+            st.write(
+                "Items in Quote Summary:",
+                len(st.session_state.quote_items)
+            )
     else:
 
         st.info(
@@ -813,27 +798,16 @@ with st.expander("➕ Add Products Manually", expanded=False):
             products_df["Identification"] == selected_identification
         ].copy()
 
-        product_list = sorted(
-            category_df["Short Name"]
-            .dropna()
-            .astype(str)
-            .unique()
-        )
-
-        selected_short_name = st.selectbox(
+        product_options = category_df.set_index("Product ID", verify_integrity=True)
+        product_list = sorted(product_options.index, key=lambda pid: (
+            str(product_options.loc[pid, "Short Name"]), pid
+        ))
+        selected_product_id = st.selectbox(
             "Select Product",
-            product_list
+            product_list,
+            format_func=lambda pid: f"{product_options.loc[pid, 'Short Name']} [{pid}]"
         )
-
-        selected_rows = category_df[
-            category_df["Short Name"] == selected_short_name
-        ]
-
-        if selected_rows.empty:
-            st.warning("Selected product not found.")
-            st.stop()
-
-        selected = selected_rows.iloc[0]
+        selected = product_options.loc[selected_product_id]
 
         col1, col2, col3 = st.columns(3)
 
@@ -882,6 +856,7 @@ with st.expander("➕ Add Products Manually", expanded=False):
             
             st.session_state.quote_items.append(
                 {
+                    "Product ID": selected_product_id,
                     "Identification": selected["Identification"],
                     "Product": selected["Short Name"],
                     "Description": selected["Description"],
@@ -949,9 +924,10 @@ if st.session_state.quote_items:
         edited_df.to_dict("records")
     )
 
-    final_df = add_annual_monitoring_fee(
-        edited_df
-    )
+    if st.session_state.get("loaded_existing_quote", False):
+        final_df = pd.concat([edited_df, pd.DataFrame(st.session_state.saved_monitoring_rows)], ignore_index=True)
+    else:
+        final_df = add_annual_monitoring_fee(edited_df)
 
     final_df = recalculate_quote_df(
         final_df
