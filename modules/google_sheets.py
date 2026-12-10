@@ -631,7 +631,8 @@ def upload_pdf_to_drive(pdf_path, quote_number):
         uploaded_file = drive_service.files().create(
             body=file_metadata,
             media_body=media,
-            fields="id, webViewLink"
+            fields="id, webViewLink",
+            supportsAllDrives=True
         ).execute()
 
         return uploaded_file.get(
@@ -685,7 +686,9 @@ def download_quote_pdf(quote_number):
         results = drive_service.files().list(
             q=query,
             fields="nextPageToken, files(id, name, createdTime)",
-            page_size=100
+            pageSize=100,
+            supportsAllDrives=True,
+            includeItemsFromAllDrives=True
         ).execute()
 
         files = results.get("files", [])
@@ -705,7 +708,8 @@ def download_quote_pdf(quote_number):
         file_id = files[0]["id"]
 
         request = drive_service.files().get_media(
-            fileId=file_id
+            fileId=file_id,
+            supportsAllDrives=True
         )
 
         file_buffer = io.BytesIO()
