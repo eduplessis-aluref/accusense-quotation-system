@@ -211,7 +211,7 @@ def find_original_pdf(quote_number):
     result = drive.files().list(
         q=(f"'{gs.QUOTE_DRIVE_FOLDER_ID}' in parents "
            f"and name = '{filename}' and mimeType = 'application/pdf' and trashed = false"),
-        fields="nextPageToken, files(id, webViewLink)", page_size=100,
+        fields="nextPageToken, files(id, webViewLink)", pageSize=100,
         supportsAllDrives=True, includeItemsFromAllDrives=True
     ).execute()
     files = result.get("files", [])
