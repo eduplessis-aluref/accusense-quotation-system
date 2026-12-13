@@ -1137,12 +1137,29 @@ if st.session_state.quote_items:
         approve_quote = True
 
 
-    owner_email = str(st.secrets.get("eduplessis@accusense.net", "")).strip().casefold()
-    signed_in_email = str(current_user.get("Email", "")).strip().casefold()
     is_test_quote = customer_name.strip().casefold() == "test"
     if is_test_quote:
-        if not owner_email or signed_in_email != owner_email:
-            st.error("The customer name Test is reserved for the owner’s quote previews.")
+        configured_owner = st.secrets.get("rental_settings_owner_email")
+        if not isinstance(configured_owner, str) or not configured_owner.strip():
+            st.error(
+                "Test preview unavailable. This deployment could not read a nonempty "
+                "rental_settings_owner_email from the top level of Streamlit Secrets."
+            )
+            st.stop()
+
+        signed_in_email = str(current_user.get("Email") or "").strip().casefold()
+        if not signed_in_email:
+            st.error(
+                "Test preview unavailable. The current app login session has no email. "
+                "Sign out and back in using the quotation app’s login."
+            )
+            st.stop()
+
+        if signed_in_email != configured_owner.strip().casefold():
+            st.error(
+                "Test preview unavailable. The quotation app login email does not match "
+                "the owner email configured for this deployment."
+            )
             st.stop()
 
         st.info("Test quote. You can download a PDF preview here.")
