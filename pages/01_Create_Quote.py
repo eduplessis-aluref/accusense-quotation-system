@@ -21,7 +21,7 @@ from modules.quote_logic import (
 )
 
 from modules.pdf_generator import generate_pdf
-from modules.rental_quote import MONITORING_ID, calculate_rental, read_settings
+from modules.rental_quote import MONITORING_ID, SUPPORT_ID, calculate_rental, read_settings
 
 
 st.set_page_config(
@@ -207,6 +207,33 @@ def recalculate_quote_df(df):
     )
 
     return df
+
+
+def render_rental_breakdown(rental, items):
+    st.subheader("Rental cost breakdown")
+    columns = st.columns(3)
+    for column, label, key in zip(
+        columns,
+        ("Rental per month", "Once-off upfront support", "Annual monitoring paid upfront"),
+        ("monthly_incl_vat", "upfront_incl_vat", "annual_incl_vat"),
+    ):
+        column.metric(label, f"R {rental[key]:,.2f}")
+
+    upfront_fees = rental["upfront_incl_vat"] + rental["annual_incl_vat"]
+    st.write(f"**Total upfront fees:** R {upfront_fees:,.2f} (including VAT)")
+    st.caption("All amounts include VAT. The monthly rental excludes the upfront fees.")
+
+    if items.empty:
+        return
+    ids = items["Product ID"].fillna("").astype(str).str.strip().str.upper()
+    breakdown = items[["Product", "Qty"]].rename(columns={"Qty": "Quantity"}).copy()
+    breakdown["Charged as"] = ids.map({
+        SUPPORT_ID: "Once-off upfront support",
+        MONITORING_ID: "Annual monitoring paid upfront",
+    }).fillna("Rental per month")
+    st.dataframe(breakdown, hide_index=True, use_container_width=True)
+    if not ids.eq(SUPPORT_ID).any():
+        st.caption("No support item is included in this quote. Add Technical Support (G-SER-004) to charge it upfront.")
 
 
 def quote_already_saved(quote_number):
@@ -562,6 +589,8 @@ if st.session_state.loaded_existing_quote or quote_already_saved(quote_number):
     visible = [c for c in ["Identification", "Product", "Description", "UOM", "Billing",
                             "Qty", "Discount", "Unit Price", "Total"] if c in original_df.columns]
     st.dataframe(original_df[visible], hide_index=True, use_container_width=True)
+    if original.get("rental"):
+        render_rental_breakdown(original["rental"], original_df)
     for col, label, field in zip(st.columns(3), ["Subtotal", "VAT", "Grand Total"],
                                   ["subtotal", "vat", "total"]):
         col.metric(label, f"R {safe_float(original.get(field)):,.2f}")
@@ -1034,12 +1063,7 @@ if st.session_state.quote_items:
             st.error(f"Cannot calculate rental: {exc}")
             st.stop()
 
-        for column, label, key in zip(
-            st.columns(3),
-            ("Monthly rental incl. VAT", "Once-off upfront incl. VAT", "Annual monitoring incl. VAT"),
-            ("monthly_incl_vat", "upfront_incl_vat", "annual_incl_vat"),
-        ):
-            column.metric(label, f"R {rental[key]:,.2f}")
+        render_rental_breakdown(rental, final_df)
     else:
         final_df = recalculate_quote_df(add_annual_monitoring_fee(edited_df))
         subtotal, vat, grand_total = calculate_totals(final_df)
