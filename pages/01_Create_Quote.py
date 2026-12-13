@@ -16,9 +16,12 @@ from modules.quote_logic import (
     load_saved_quotes,
     load_quote_json,
     quote_exists,
+    get_spreadsheet,
+    verify_rental_register,
 )
 
 from modules.pdf_generator import generate_pdf
+from modules.rental_quote import MONITORING_ID, calculate_rental, read_settings
 
 
 st.set_page_config(
@@ -44,6 +47,11 @@ if st.sidebar.button("🔄 Refresh Google Sheets", use_container_width=True):
 
 os.makedirs("output/PDFs", exist_ok=True)
 os.makedirs("output/Quotes", exist_ok=True)
+
+
+@st.cache_data(ttl=60)
+def get_cached_rental_settings():
+    return read_settings(get_spreadsheet().worksheet("Settings"))
 
 
 @st.cache_data(ttl=300)
@@ -375,6 +383,8 @@ if st.sidebar.button("Clear Current Quote"):
     st.session_state.editor_epoch += 1
 
     st.session_state.quote_items = []
+    for key in ("quote_kind", "rental_term_months", "rental_prime_pct"):
+        st.session_state.pop(key, None)
     st.session_state.saved_monitoring_rows = []
     st.session_state.loaded_quote_number = ""
     st.session_state.base_quote_number = ""
@@ -596,7 +606,7 @@ if st.session_state.loaded_existing_quote or quote_already_saved(quote_number):
                     salesperson_phone=phone, salesperson_email=email, quote_df=normalise_quote_df(original_df.copy()),
                     subtotal=safe_float(original.get("subtotal")), vat=safe_float(original.get("vat")),
                     total=safe_float(original.get("total")), terms=first_terms,
-                    signature_file=signature, quote_output_type=fmt)
+                    signature_file=signature, quote_output_type=fmt, rental=original.get("rental"))
                 link = gs.upload_pdf_to_drive(pdf_path, quote_number)
                 if not link:
                     raise RuntimeError("Drive upload not confirmed. Check archive before retrying.")
@@ -611,6 +621,15 @@ if st.session_state.loaded_existing_quote or quote_already_saved(quote_number):
         if st.button("Create Revision"):
             st.session_state.editor_epoch += 1
             st.session_state.quote_items = original.get("items", [])
+            original_rental = original.get("rental")
+            st.session_state.quote_kind = "Rental" if original_rental else "Purchase"
+            if original_rental:
+                st.session_state.rental_term_months = original_rental["term_months"]
+                st.session_state.rental_prime_pct = original_rental["prime_pct"]
+                st.session_state.quote_items = [
+                    row for row in st.session_state.quote_items
+                    if row.get("Product ID") != MONITORING_ID
+                ]
             for field in ("customer_name", "company_name", "site_name", "salesperson", "salesperson_phone", "salesperson_email"):
                 st.session_state[field] = safe_text(original.get(field, ""))
             st.session_state.base_quote_number = original["base_quote_number"]
@@ -989,18 +1008,41 @@ if st.session_state.quote_items:
         edited_df.to_dict("records")
     )
 
-    if st.session_state.get("loaded_existing_quote", False):
-        final_df = pd.concat([edited_df, pd.DataFrame(st.session_state.saved_monitoring_rows)], ignore_index=True)
+    quote_kind = st.radio("Quote type", ["Purchase", "Rental"], horizontal=True, key="quote_kind")
+    rental = None
+    if quote_kind == "Rental":
+        term_col, prime_col = st.columns(2)
+        term = term_col.number_input("Rental period (months)", min_value=1, value=24, step=1,
+                                     key="rental_term_months")
+        prime = prime_col.number_input("Current prime lending rate (%)", min_value=0.0, value=10.5,
+                                       step=0.25, key="rental_prime_pct",
+                                       help="Starts with the Renting v3 example rate. Enter the applicable prime rate for this quote.")
+        try:
+            settings = get_cached_rental_settings()
+            ids = edited_df["Product ID"].fillna("").astype(str).str.strip().str.upper()
+            explicit_monitoring = ids.eq(MONITORING_ID)
+            if explicit_monitoring.any():
+                final_df = edited_df.copy()
+                final_df.loc[explicit_monitoring, ["Unit Price", "Cost Price"]] *= 12
+                final_df.loc[explicit_monitoring, "Product"] = "Annual_Monitoring"
+            else:
+                final_df = add_annual_monitoring_fee(edited_df)
+            final_df = recalculate_quote_df(final_df)
+            rental = calculate_rental(final_df, term, prime, settings)
+            subtotal, vat, grand_total = rental["subtotal"], rental["vat"], rental["total"]
+        except Exception as exc:
+            st.error(f"Cannot calculate rental: {exc}")
+            st.stop()
+
+        for column, label, key in zip(
+            st.columns(3),
+            ("Monthly rental incl. VAT", "Once-off upfront incl. VAT", "Annual monitoring incl. VAT"),
+            ("monthly_incl_vat", "upfront_incl_vat", "annual_incl_vat"),
+        ):
+            column.metric(label, f"R {rental[key]:,.2f}")
     else:
-        final_df = add_annual_monitoring_fee(edited_df)
-
-    final_df = recalculate_quote_df(
-        final_df
-    )
-
-    subtotal, vat, grand_total = calculate_totals(
-        final_df
-    )
+        final_df = recalculate_quote_df(add_annual_monitoring_fee(edited_df))
+        subtotal, vat, grand_total = calculate_totals(final_df)
 
     col1, col2, col3 = st.columns(3)
 
@@ -1018,19 +1060,20 @@ if st.session_state.quote_items:
 
     with col3:
         st.metric(
-            "Grand Total",
+            "Initial-term total" if rental else "Grand Total",
             f"R {grand_total:,.2f}"
         )
 
     st.markdown("### Quote Output Type")
 
-    quote_output_type = st.radio(
-        "Select quote format",
-        ["Summarized Quote","Detailed Quote"],
-        index=0,
-        horizontal=True,
-        key="quote_output_type"
-    )
+    quote_output_type = "Rental Quote"
+    if not rental:
+        quote_output_type = st.radio(
+            "Select quote format",
+            ["Summarized Quote", "Detailed Quote"],
+            horizontal=True,
+            key="quote_output_type",
+        )
 
     # =====================================================
     # APPROVAL LOGIC
@@ -1094,7 +1137,7 @@ if st.session_state.quote_items:
         approve_quote = True
 
 
-    owner_email = str(st.secrets.get("rental_settings_owner_email", "")).strip().casefold()
+    owner_email = str(st.secrets.get("eduplessis@accusense.net", "")).strip().casefold()
     signed_in_email = str(current_user.get("Email", "")).strip().casefold()
     is_test_quote = customer_name.strip().casefold() == "test"
     if is_test_quote:
@@ -1103,6 +1146,13 @@ if st.session_state.quote_items:
             st.stop()
 
         st.info("Test quote. You can download a PDF preview here.")
+        preview_inputs = (
+            customer_name, company_name, site_name, salesperson, salesperson_phone,
+            salesperson_email, terms, quote_output_type, rental, final_df.to_json(orient="split"),
+        )
+        if st.session_state.get("test_quote_pdf_inputs") != preview_inputs:
+            st.session_state.pop("test_quote_pdf", None)
+            st.session_state["test_quote_pdf_inputs"] = preview_inputs
         if st.button("Generate test PDF", key="generate_test_pdf"):
             try:
                 with TemporaryDirectory(prefix="quote-preview-") as preview_dir:
@@ -1123,6 +1173,7 @@ if st.session_state.quote_items:
                         signature_file=str(current_user.get("Signature File", "")).strip(),
                         quote_output_type=quote_output_type,
                         output_dir=preview_dir,
+                        rental=rental,
                     )
                     st.session_state["test_quote_pdf"] = Path(pdf_path).read_bytes()
             except Exception as exc:
@@ -1213,6 +1264,12 @@ if st.session_state.quote_items:
 
             if required_fields_missing:
                 st.stop()
+            if rental:
+                try:
+                    verify_rental_register()
+                except Exception as exc:
+                    st.error(f"Cannot issue rental quote: {exc}")
+                    st.stop()
 
             if not approve_quote:
             
@@ -1245,7 +1302,8 @@ if st.session_state.quote_items:
                     subtotal=subtotal,
                     vat=vat,
                     total=grand_total,
-                    pdf_path=""
+                    pdf_path="",
+                    rental=rental,
                 )
 
                 approval_saved = gs.save_approval_request(
@@ -1316,6 +1374,7 @@ if st.session_state.quote_items:
                     terms=terms,
                     signature_file=signature_file,
                     quote_output_type=quote_output_type,
+                    rental=rental,
                 )
                                  
                 drive_link = gs.upload_pdf_to_drive(
@@ -1341,6 +1400,7 @@ if st.session_state.quote_items:
                     vat=vat,
                     total=grand_total,
                     pdf_path=drive_link,
+                    rental=rental,
                 )
 
                 st.success(

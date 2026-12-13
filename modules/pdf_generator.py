@@ -240,6 +240,7 @@ def generate_pdf(
     signature_file="",
     quote_output_type="Detailed Quote",
     output_dir="output/PDFs",
+    rental=None,
 ):
 
     os.makedirs(
@@ -460,7 +461,18 @@ def generate_pdf(
     # PRODUCT TABLE
     # =================================================
 
-    if quote_output_type == "Summarized Quote":
+    if rental:
+        elements.append(Paragraph(f"Rental period: {rental['term_months']} months", bold))
+        elements.append(Spacer(1, 5))
+        table_data = [["Included item", "Description", "Qty"]]
+        for _, row in quote_df.iterrows():
+            table_data.append([
+                Paragraph(str(row["Product"]).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"), normal),
+                Paragraph(str(row["Description"]).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"), normal),
+                str(row["Qty"]),
+            ])
+        product_table = Table(table_data, colWidths=[58 * mm, 105 * mm, 15 * mm], repeatRows=1)
+    elif quote_output_type == "Summarized Quote":
 
         summary_df = (
             quote_df
@@ -570,15 +582,21 @@ def generate_pdf(
     # TOTALS
     # =================================================
 
-    totals_table = Table(
-        [
+    if rental:
+        total_rows = [
+            ["Total rental per month (incl. VAT)", f"R {rental['monthly_incl_vat']:,.2f}"],
+            ["Total once-off upfront cost (incl. VAT)", f"R {rental['upfront_incl_vat']:,.2f}"],
+            ["Total annual monitoring cost (incl. VAT)", f"R {rental['annual_incl_vat']:,.2f}"],
+        ]
+        total_widths = [83 * mm, 30 * mm]
+    else:
+        total_rows = [
             ["Subtotal:", f"R {subtotal:,.2f}"],
             ["VAT (15%):", f"R {vat:,.2f}"],
             ["Grand Total:", f"R {total:,.2f}"],
-        ],
-        colWidths=[24 * mm, 24 * mm],
-        hAlign="RIGHT"
-    )
+        ]
+        total_widths = [24 * mm, 24 * mm]
+    totals_table = Table(total_rows, colWidths=total_widths, hAlign="RIGHT")
 
     totals_table.setStyle(TableStyle([
         ("GRID", (0, 0), (-1, -1), 0.45, colors.grey),

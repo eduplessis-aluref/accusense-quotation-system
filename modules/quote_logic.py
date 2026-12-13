@@ -294,7 +294,8 @@ def save_quote_json(
     subtotal,
     vat,
     total,
-    pdf_path
+    pdf_path,
+    rental=None,
 ):
 
     ensure_quote_folder()
@@ -321,6 +322,7 @@ def save_quote_json(
     )
 
     quote_data = {
+        "rental": rental,
 
         "quote_number": quote_number,
 
@@ -385,6 +387,16 @@ def save_quote_json(
 # SAVE QUOTATION TO GOOGLE SHEETS
 # ============================================================
 
+RENTAL_REGISTER_HEADER = "Rental Details"
+
+
+def verify_rental_register(register_sheet=None):
+    if register_sheet is None:
+        register_sheet = get_spreadsheet().worksheet("QuoteRegister")
+    if register_sheet.acell("M1").value != RENTAL_REGISTER_HEADER:
+        raise ValueError("Set QuoteRegister cell M1 to Rental Details before issuing a rental quote.")
+
+
 def save_quote_to_google_sheets(quote_data):
 
     for attempt in range(3):
@@ -401,7 +413,10 @@ def save_quote_to_google_sheets(quote_data):
                 "QuoteItems"
             )
 
-            register_sheet.append_row([
+            rental = quote_data.get("rental")
+            if rental:
+                verify_rental_register(register_sheet)
+            register_row = [
 
                 quote_data["quote_number"],
 
@@ -436,7 +451,10 @@ def save_quote_to_google_sheets(quote_data):
 
                 quote_data["pdf_path"]
 
-            ])
+            ]
+            if rental:
+                register_row.append(json.dumps(rental, allow_nan=False))
+            register_sheet.append_row(register_row)
 
             item_rows = []
 
@@ -592,8 +610,9 @@ def load_quote_json(quote_number):
             f"Quote not found: {quote_number}"
         )
 
+    rental_text = selected_register.get(RENTAL_REGISTER_HEADER)
+    rental = json.loads(rental_text) if rental_text else None
     items = []
-
     for row in item_rows:
 
         saved_quote_number = str(
@@ -601,12 +620,15 @@ def load_quote_json(quote_number):
         ).strip()
 
         if saved_quote_number == quote_number:
-
+            product_id = row.get("Product ID", "")
+            if rental:
+                line_number = int(row["Line No"])
+                if not 1 <= line_number <= len(rental["product_ids"]):
+                    raise ValueError("Saved rental item number is outside the original quotation.")
+                product_id = rental["product_ids"][line_number - 1]
             items.append({
 
-                "Product ID": row.get(
-                    "Product ID", ""
-                ),
+                "Product ID": product_id,
 
                 "Identification": row.get(
                     "Identification", ""
@@ -715,6 +737,7 @@ def load_quote_json(quote_number):
         ),
 
         "items": items,
+        "rental": rental,
 
         "subtotal": selected_register.get(
             "Subtotal", 0
