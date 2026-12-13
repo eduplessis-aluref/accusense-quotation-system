@@ -238,15 +238,16 @@ def generate_pdf(
     total,
     terms,
     signature_file="",
-    quote_output_type="Detailed Quote"
+    quote_output_type="Detailed Quote",
+    output_dir="output/PDFs",
 ):
 
     os.makedirs(
-        "output/PDFs",
+        output_dir,
         exist_ok=True
     )
 
-    pdf_path = f"output/PDFs/{quote_number}.pdf"
+    pdf_path = os.path.join(output_dir, f"{quote_number}.pdf")
 
     doc = SimpleDocTemplate(
         pdf_path,

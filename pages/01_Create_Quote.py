@@ -1,4 +1,6 @@
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import streamlit as st
 import pandas as pd
 
@@ -1091,6 +1093,52 @@ if st.session_state.quote_items:
 
         approve_quote = True
 
+
+    owner_email = str(st.secrets.get("rental_settings_owner_email", "")).strip().casefold()
+    signed_in_email = str(current_user.get("Email", "")).strip().casefold()
+    is_test_quote = customer_name.strip().casefold() == "test"
+    if is_test_quote:
+        if not owner_email or signed_in_email != owner_email:
+            st.error("The customer name Test is reserved for the owner’s quote previews.")
+            st.stop()
+
+        st.info("Test quote. You can download a PDF preview here.")
+        if st.button("Generate test PDF", key="generate_test_pdf"):
+            try:
+                with TemporaryDirectory(prefix="quote-preview-") as preview_dir:
+                    pdf_path = generate_pdf(
+                        quote_number="TEST - PREVIEW",
+                        customer=customer_name,
+                        company=company_name,
+                        site=site_name,
+                        customer_email="",
+                        salesperson=salesperson,
+                        salesperson_phone=salesperson_phone,
+                        salesperson_email=salesperson_email,
+                        quote_df=final_df,
+                        subtotal=subtotal,
+                        vat=vat,
+                        total=grand_total,
+                        terms=terms,
+                        signature_file=str(current_user.get("Signature File", "")).strip(),
+                        quote_output_type=quote_output_type,
+                        output_dir=preview_dir,
+                    )
+                    st.session_state["test_quote_pdf"] = Path(pdf_path).read_bytes()
+            except Exception as exc:
+                st.session_state.pop("test_quote_pdf", None)
+                st.error(f"Could not generate the test PDF: {exc}")
+
+        if st.session_state.get("test_quote_pdf"):
+            st.download_button(
+                "Download test PDF",
+                data=st.session_state["test_quote_pdf"],
+                file_name="TEST-quote-preview.pdf",
+                mime="application/pdf",
+            )
+        st.stop()
+
+    st.session_state.pop("test_quote_pdf", None)
 
     approval_status = None
 
