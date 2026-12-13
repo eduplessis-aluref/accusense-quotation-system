@@ -4,6 +4,7 @@ from math import isfinite
 
 SETTINGS_RANGE = "D1:E3"
 SETTING_KEYS = ("RentalPrimePlusPct", "RentalEarlyRecoveryMonths", "RentalSecondTerm")
+SETTING_LABELS = ("Prime Plus", "Early Recovery Months", "Second-term option")
 DEFAULT_SETTINGS = (2.0, 12, "Extend")
 SECOND_TERM_OPTIONS = ("Extend", "New")
 SUPPORT_ID = "G-SER-004"
@@ -18,10 +19,13 @@ def read_settings(sheet):
     if (
         len(rows) != len(SETTING_KEYS)
         or any(len(row) != 2 for row in rows)
-        or tuple(row[0] for row in rows) != SETTING_KEYS
+        or any(
+            str(row[0]).strip().casefold() not in (key.casefold(), label.casefold())
+            for row, key, label in zip(rows, SETTING_KEYS, SETTING_LABELS)
+        )
     ):
         raise ValueError("The rental settings range contains unexpected entries.")
-    spread = float(rows[0][1])
+    spread = float(str(rows[0][1]).strip().removesuffix("%").strip())
     early_months = float(rows[1][1])
     renewal = rows[2][1]
     if (not isfinite(spread) or spread < 0 or not early_months.is_integer()
