@@ -320,10 +320,7 @@ def add_annual_monitoring_fee(df):
         monitoring_product["Identification"]
     ),
         "Product": "Annual_Monitoring",
-        "Description": (
-            f"Monitoring Fee - {int(total_sensors)} Sensors "
-            f"(12 Months Prepaid)"
-        ),
+        "Description": str(monitoring_product["Description"]),
         "UOM": "Year",
         "Billing": "12 Months Prepaid",
         "Qty": 1,
@@ -613,7 +610,13 @@ if st.session_state.loaded_existing_quote or quote_already_saved(quote_number):
     elif status == "approved":
         st.success("Approved — awaiting first PDF.")
         st.warning("Historical terms, contact details and output format were not fully saved. Verify these before first issue.")
-        fmt = st.radio("Quote format", ["Summarized Quote", "Detailed Quote"], key="approved_format")
+        formats = ["Summarized Quote", "Detailed Quote"]
+        original_rental = original.get("rental")
+        saved_format = original_rental.get("quote_output_type", "Detailed Quote") if original_rental else formats[0]
+        fmt = st.radio(
+            "Quote format", formats, index=1 if saved_format == "Detailed Quote" else 0,
+            key="approved_format",
+        )
         phone = st.text_input("Original salesperson phone", value=original.get("salesperson_phone", ""))
         email = st.text_input("Original salesperson email", value=original.get("salesperson_email", ""))
         first_terms = get_cached_terms()
@@ -653,6 +656,7 @@ if st.session_state.loaded_existing_quote or quote_already_saved(quote_number):
             original_rental = original.get("rental")
             st.session_state.quote_kind = "Rental" if original_rental else "Purchase"
             if original_rental:
+                st.session_state.rental_quote_output_type = original_rental.get("quote_output_type", "Detailed Quote")
                 st.session_state.rental_term_months = original_rental["term_months"]
                 st.session_state.rental_prime_pct = original_rental["prime_pct"]
                 st.session_state.quote_items = [
@@ -1090,14 +1094,15 @@ if st.session_state.quote_items:
 
     st.markdown("### Quote Output Type")
 
-    quote_output_type = "Rental Quote"
-    if not rental:
-        quote_output_type = st.radio(
-            "Select quote format",
-            ["Summarized Quote", "Detailed Quote"],
-            horizontal=True,
-            key="quote_output_type",
-        )
+    quote_output_type = st.radio(
+        "Select quote format",
+        ["Summarized Quote", "Detailed Quote"],
+        index=1 if rental else 0,
+        horizontal=True,
+        key="rental_quote_output_type" if rental else "quote_output_type",
+    )
+    if rental:
+        rental["quote_output_type"] = quote_output_type
 
     # =====================================================
     # APPROVAL LOGIC

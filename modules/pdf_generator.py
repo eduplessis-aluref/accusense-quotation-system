@@ -465,6 +465,13 @@ def generate_pdf(
     if rental:
         elements.append(Paragraph(f"Rental period: {rental['term_months']} months", bold))
         elements.append(Spacer(1, 5))
+    if rental and quote_output_type == "Summarized Quote":
+        table_data = [["Description"]]
+        for identification in quote_df["Identification"].dropna().drop_duplicates():
+            table_data.append([Paragraph(escape(str(identification)), normal)])
+        widths_mm = (178,)
+        qty_column = None
+    elif rental:
         table_data = [["Product ID", "Included item", "Description", "Qty"]]
         for _, row in quote_df.iterrows():
             product_id = row.get("Product ID", "")
@@ -568,7 +575,10 @@ def generate_pdf(
             ["VAT (15%):", f"R {vat:,.2f}"],
             ["Grand Total:", f"R {total:,.2f}"],
         ]
-    total_widths = [sum(column_widths[:-1]), column_widths[-1]]
+    if len(column_widths) == 1:
+        total_widths = [148 * mm, 30 * mm]
+    else:
+        total_widths = [sum(column_widths[:-1]), column_widths[-1]]
     totals_table = Table(
         total_rows, colWidths=total_widths, hAlign="CENTER"
     )
