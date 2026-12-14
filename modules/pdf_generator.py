@@ -359,7 +359,7 @@ def generate_pdf(
     ]))
 
     elements.append(header_table)
-    elements.append(Spacer(1, 40))
+    elements.append(Spacer(1, 16 if rental else 40))
 
     # =================================================
     # CUSTOMER DETAILS
@@ -474,7 +474,6 @@ def generate_pdf(
                 Paragraph(escape(str(row["Description"])), normal),
                 str(row["Qty"]),
             ])
-        product_table = Table(table_data, colWidths=[31 * mm, 49 * mm, 85 * mm, 13 * mm], repeatRows=1)
         rental_widths = [width * mm for width in (31, 49, 68, 30)]
         product_table = Table(table_data, colWidths=rental_widths, repeatRows=1, hAlign="CENTER")
     elif quote_output_type == "Summarized Quote":
@@ -580,10 +579,13 @@ def generate_pdf(
     ]))
 
     if rental:
-        product_table.setStyle(TableStyle([("ALIGN", (-1, 1), (-1, -1), "CENTER")]))
+        product_table.setStyle(TableStyle([
+            ("ALIGN", (-1, 1), (-1, -1), "CENTER"),
+            ("TOPPADDING", (0, 0), (-1, -1), 2.5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5),
+        ]))
     elements.append(product_table)
     if not rental:
-    elements.append(Spacer(1, 2))
         elements.append(Spacer(1, 2))
     
 
@@ -597,7 +599,6 @@ def generate_pdf(
             ["Total once-off upfront cost (incl. VAT)", f"R {rental['upfront_incl_vat']:,.2f}"],
             ["Total annual monitoring cost (incl. VAT)", f"R {rental['annual_incl_vat']:,.2f}"],
         ]
-        total_widths = [83 * mm, 30 * mm]
         total_widths = [sum(rental_widths[:-1]), rental_widths[-1]]
     else:
         total_rows = [
@@ -606,7 +607,6 @@ def generate_pdf(
             ["Grand Total:", f"R {total:,.2f}"],
         ]
         total_widths = [24 * mm, 24 * mm]
-    totals_table = Table(total_rows, colWidths=total_widths, hAlign="RIGHT")
     totals_table = Table(
         total_rows, colWidths=total_widths, hAlign="CENTER" if rental else "RIGHT"
     )
