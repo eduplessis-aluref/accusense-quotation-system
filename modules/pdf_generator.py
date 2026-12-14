@@ -567,7 +567,7 @@ def generate_pdf(
         upfront_total = rental["upfront_incl_vat"] + rental["annual_incl_vat"]
         total_rows = [
             ["Total rental per month (incl. VAT)", f"R {rental['monthly_incl_vat']:,.2f}"],
-            ["Total once-off upfront cost (incl. VAT)", f"R {rental['upfront_incl_vat']:,.2f}"],
+            ["Technical support for setup and installation (incl. VAT)", f"R {rental['upfront_incl_vat']:,.2f}"],
             ["Total annual monitoring cost (incl. VAT)", f"R {rental['annual_incl_vat']:,.2f}"],
             ["Total upfront fees (incl. VAT)", f"R {upfront_total:,.2f}"],
         ]
