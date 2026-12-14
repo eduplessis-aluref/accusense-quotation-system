@@ -477,19 +477,16 @@ def generate_pdf(
         widths_mm = (31, 49, 68, 30)
         qty_column = 3
     elif quote_output_type == "Summarized Quote":
-        table_data = [["Description", "UOM", "Qty", "Total"]]
-        for _, row in quote_df.iterrows():
-            identification = row["Identification"]
-            unit = row.get("UOM", "")
+        table_data = [["Description", "Total"]]
+        category_totals = quote_df.groupby("Identification", sort=False, dropna=False)["Total"].sum()
+        for identification, category_total in category_totals.items():
             table_data.append([
                 Paragraph(escape(str(identification)) if pd.notna(identification) else "", normal),
-                Paragraph(escape(str(unit)) if pd.notna(unit) else "", normal),
-                str(row["Qty"]),
-                f"R {float(row['Total']):,.2f}",
+                f"R {float(category_total):,.2f}",
             ])
 
-        widths_mm = (128, 12, 10, 28)
-        qty_column = 2
+        widths_mm = (150, 28)
+        qty_column = None
 
     else:
 
@@ -539,17 +536,18 @@ def generate_pdf(
         ("GRID", (0, 0), (-1, -1), 0.45, colors.grey),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("FONTNAME", (0, 1), (-1, -1), FONT_NORMAL),
-        ("ALIGN", (qty_column, 1), (qty_column, -1), "CENTER"),
         ("FONTSIZE", (0, 1), (-1, -1), 7),
         ("TOPPADDING", (0, 0), (-1, -1), 2.5),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5),
 
     ]))
 
+    if qty_column is not None:
+        product_table.setStyle(TableStyle([("ALIGN", (qty_column, 1), (qty_column, -1), "CENTER")]))
     if not rental:
         product_table.setStyle(TableStyle([
             ("ALIGN", (-1, 1), (-1, -1), "RIGHT"),
-            ("FONTSIZE", (qty_column, 1), (-1, -1), 8),
+            ("FONTSIZE", (qty_column if qty_column is not None else -1, 1), (-1, -1), 8),
         ]))
     elements.append(product_table)
     
