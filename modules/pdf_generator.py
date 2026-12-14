@@ -352,14 +352,14 @@ def generate_pdf(
         ("VALIGN", (0, 0), (0, 0), "TOP"),
         ("VALIGN", (1, 0), (1, 0), "BOTTOM"),
         ("ALIGN", (1, 0), (1, 0), "RIGHT"),
-        ("TOPPADDING", (1, 0), (1, 0), 70),
+        ("TOPPADDING", (1, 0), (1, 0), 50 if not rental and quote_output_type != "Summarized Quote" else 70),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
         ("LEFTPADDING", (0, 0), (-1, -1), 0),
         ("RIGHTPADDING", (0, 0), (-1, -1), 0),
     ]))
 
     elements.append(header_table)
-    elements.append(Spacer(1, 16 if rental else 40))
+    elements.append(Spacer(1, 16))
 
     # =================================================
     # CUSTOMER DETAILS
@@ -474,13 +474,14 @@ def generate_pdf(
                 Paragraph(escape(str(row["Description"])), normal),
                 str(row["Qty"]),
             ])
-        rental_widths = [width * mm for width in (31, 49, 68, 30)]
-        product_table = Table(table_data, colWidths=rental_widths, repeatRows=1, hAlign="CENTER")
+        widths_mm = (31, 49, 68, 30)
+        qty_column = 3
     elif quote_output_type == "Summarized Quote":
 
+        product_ids = quote_df.get("Product ID", pd.Series("", index=quote_df.index))
         summary_df = (
-            quote_df
-            .groupby("Identification", as_index=False)
+            quote_df.assign(**{"Product ID": product_ids.fillna("")})
+            .groupby(["Identification", "Product ID"], as_index=False)
             .agg({
                 "Qty": "sum",
                 "Total": "sum"
@@ -488,6 +489,7 @@ def generate_pdf(
         )
 
         table_data = [[
+            "Product ID",
             "Identification",
             "Qty",
             "Total"
@@ -496,25 +498,19 @@ def generate_pdf(
         for _, row in summary_df.iterrows():
 
             table_data.append([
-                str(row["Identification"]),
+                Paragraph(escape(str(row["Product ID"])), normal),
+                Paragraph(escape(str(row["Identification"])), normal),
                 str(row["Qty"]),
                 f"R {float(row['Total']):,.2f}",
             ])
 
-        product_table = Table(
-            table_data,
-            repeatRows=1,
-            colWidths=[
-                133 * mm,  # Identification
-                24 * mm,   # Qty
-                24 * mm,   # Total
-            ],
-            hAlign="LEFT"
-        )
+        widths_mm = (31, 103, 14, 30)
+        qty_column = 2
 
     else:
 
         table_data = [[
+            "Product ID",
             "Product",
             "Description",
             "UOM",
@@ -524,21 +520,22 @@ def generate_pdf(
         ]]
 
         for _, row in quote_df.iterrows():
+            product_id = row.get("Product ID", "")
 
             table_data.append([
-
+                Paragraph(escape(str(product_id)) if pd.notna(product_id) else "", normal),
                 Paragraph(
-                    f"<b>{str(row['Product'])}</b>",
+                    f"<b>{escape(str(row['Product']))}</b>",
                     normal
                 ),
 
                 Paragraph(
-                    str(row["Description"]),
+                    escape(str(row["Description"])),
                     normal
                 ),
 
                 Paragraph(
-                    str(row.get("UOM", "")),
+                    escape(str(row.get("UOM", ""))),
                     normal
                 ),
 
@@ -549,20 +546,11 @@ def generate_pdf(
                 f"R {float(row['Total']):,.2f}",
             ])
 
-        product_table = Table(
-            table_data,
-            repeatRows=1,
-            colWidths=[
-                32 * mm,   # Product
-                74 * mm,   # Description
-                14 * mm,   # UOM
-                12 * mm,   # Qty
-                24 * mm,   # Unit Price
-                24 * mm,   # Total
-            ],
-            hAlign="LEFT"
-        )
+        widths_mm = (26, 32, 46, 12, 10, 24, 28)
+        qty_column = 4
 
+    column_widths = [width * mm for width in widths_mm]
+    product_table = Table(table_data, colWidths=column_widths, repeatRows=1, hAlign="CENTER")
     product_table.setStyle(TableStyle([
 
         ("BACKGROUND", (0, 0), (-1, 0), BLUE),
@@ -572,21 +560,16 @@ def generate_pdf(
         ("GRID", (0, 0), (-1, -1), 0.45, colors.grey),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("FONTNAME", (0, 1), (-1, -1), FONT_NORMAL),
+        ("ALIGN", (qty_column, 1), (qty_column, -1), "CENTER"),
         ("FONTSIZE", (0, 1), (-1, -1), 7),
-        ("TOPPADDING", (0, 0), (-1, -1), 4),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ("TOPPADDING", (0, 0), (-1, -1), 2.5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5),
 
     ]))
 
-    if rental:
-        product_table.setStyle(TableStyle([
-            ("ALIGN", (-1, 1), (-1, -1), "CENTER"),
-            ("TOPPADDING", (0, 0), (-1, -1), 2.5),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5),
-        ]))
-    elements.append(product_table)
     if not rental:
-        elements.append(Spacer(1, 2))
+        product_table.setStyle(TableStyle([("ALIGN", (-1, 1), (-1, -1), "RIGHT")]))
+    elements.append(product_table)
     
 
     # =================================================
@@ -599,16 +582,15 @@ def generate_pdf(
             ["Total once-off upfront cost (incl. VAT)", f"R {rental['upfront_incl_vat']:,.2f}"],
             ["Total annual monitoring cost (incl. VAT)", f"R {rental['annual_incl_vat']:,.2f}"],
         ]
-        total_widths = [sum(rental_widths[:-1]), rental_widths[-1]]
     else:
         total_rows = [
             ["Subtotal:", f"R {subtotal:,.2f}"],
             ["VAT (15%):", f"R {vat:,.2f}"],
             ["Grand Total:", f"R {total:,.2f}"],
         ]
-        total_widths = [24 * mm, 24 * mm]
+    total_widths = [sum(column_widths[:-1]), column_widths[-1]]
     totals_table = Table(
-        total_rows, colWidths=total_widths, hAlign="CENTER" if rental else "RIGHT"
+        total_rows, colWidths=total_widths, hAlign="CENTER"
     )
 
     totals_table.setStyle(TableStyle([
@@ -653,7 +635,8 @@ def generate_pdf(
 
     line = Table(
         [[""]],
-        colWidths=[182 * mm]
+        colWidths=[182 * mm],
+        rowHeights=[4],
     )
 
     line.setStyle(TableStyle([
