@@ -564,10 +564,12 @@ def generate_pdf(
     # =================================================
 
     if rental:
+        upfront_total = rental["upfront_incl_vat"] + rental["annual_incl_vat"]
         total_rows = [
             ["Total rental per month (incl. VAT)", f"R {rental['monthly_incl_vat']:,.2f}"],
             ["Total once-off upfront cost (incl. VAT)", f"R {rental['upfront_incl_vat']:,.2f}"],
             ["Total annual monitoring cost (incl. VAT)", f"R {rental['annual_incl_vat']:,.2f}"],
+            ["Total upfront fees (incl. VAT)", f"R {upfront_total:,.2f}"],
         ]
     else:
         total_rows = [
@@ -585,15 +587,20 @@ def generate_pdf(
 
     totals_table.setStyle(TableStyle([
         ("GRID", (0, 0), (-1, -1), 0.45, colors.grey),
-        ("BACKGROUND", (0, 2), (-1, 2), LIGHT_BLUE),
+        ("BACKGROUND", (0, -1), (-1, -1), LIGHT_BLUE),
         ("FONTNAME", (0, 0), (-1, -1), FONT_BOLD),
-        ("TEXTCOLOR", (0, 2), (-1, 2), BLUE),
+        ("TEXTCOLOR", (0, -1), (-1, -1), BLUE),
         ("ALIGN", (1, 0), (1, -1), "RIGHT"),
         ("FONTSIZE", (0, 0), (-1, -1), 7),
         ("FONTSIZE", (1, 0), (1, -1), 7 if rental else 8),
         ("TOPPADDING", (0, 0), (-1, -1), 4),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
     ]))
+    if rental:
+        totals_table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), LIGHT_BLUE),
+            ("TEXTCOLOR", (0, 0), (-1, 0), BLUE),
+        ]))
 
     elements.append(totals_table)
     elements.append(Spacer(1, 4))
