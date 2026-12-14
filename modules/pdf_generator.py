@@ -477,38 +477,19 @@ def generate_pdf(
         widths_mm = (31, 49, 68, 30)
         qty_column = 3
     elif quote_output_type == "Summarized Quote":
-
-        product_ids = quote_df.get("Product ID", pd.Series("", index=quote_df.index))
-        units = quote_df.get("UOM", pd.Series("", index=quote_df.index))
-        summary_df = (
-            quote_df.assign(**{"Product ID": product_ids.fillna(""), "UOM": units.fillna("")})
-            .groupby(["Product ID", "Product", "Description", "UOM"], as_index=False, dropna=False, sort=False)
-            .agg({
-                "Qty": "sum",
-                "Total": "sum"
-            })
-        )
-
-        table_data = [[
-            "Product ID",
-            "Description",
-            "UOM",
-            "Qty",
-            "Total"
-        ]]
-
-        for _, row in summary_df.iterrows():
-
+        table_data = [["Description", "UOM", "Qty", "Total"]]
+        for _, row in quote_df.iterrows():
+            identification = row["Identification"]
+            unit = row.get("UOM", "")
             table_data.append([
-                Paragraph(escape(str(row["Product ID"])), normal),
-                Paragraph(escape(str(row["Description"])) if pd.notna(row["Description"]) else "", normal),
-                Paragraph(escape(str(row["UOM"])), normal),
+                Paragraph(escape(str(identification)) if pd.notna(identification) else "", normal),
+                Paragraph(escape(str(unit)) if pd.notna(unit) else "", normal),
                 str(row["Qty"]),
                 f"R {float(row['Total']):,.2f}",
             ])
 
-        widths_mm = (26, 102, 12, 10, 28)
-        qty_column = 3
+        widths_mm = (128, 12, 10, 28)
+        qty_column = 2
 
     else:
 
