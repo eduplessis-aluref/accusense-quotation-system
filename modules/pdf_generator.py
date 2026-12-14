@@ -1,4 +1,5 @@
 import os
+from xml.sax.saxutils import escape
 import pandas as pd
 
 from reportlab.lib.pagesizes import A4
@@ -464,14 +465,16 @@ def generate_pdf(
     if rental:
         elements.append(Paragraph(f"Rental period: {rental['term_months']} months", bold))
         elements.append(Spacer(1, 5))
-        table_data = [["Included item", "Description", "Qty"]]
+        table_data = [["Product ID", "Included item", "Description", "Qty"]]
         for _, row in quote_df.iterrows():
+            product_id = row.get("Product ID", "")
             table_data.append([
-                Paragraph(str(row["Product"]).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"), normal),
-                Paragraph(str(row["Description"]).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"), normal),
+                Paragraph(escape(str(product_id)) if pd.notna(product_id) else "", normal),
+                Paragraph(escape(str(row["Product"])), normal),
+                Paragraph(escape(str(row["Description"])), normal),
                 str(row["Qty"]),
             ])
-        product_table = Table(table_data, colWidths=[58 * mm, 105 * mm, 15 * mm], repeatRows=1)
+        product_table = Table(table_data, colWidths=[31 * mm, 49 * mm, 85 * mm, 13 * mm], repeatRows=1)
     elif quote_output_type == "Summarized Quote":
 
         summary_df = (
