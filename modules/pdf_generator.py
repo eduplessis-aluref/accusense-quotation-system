@@ -475,6 +475,8 @@ def generate_pdf(
                 str(row["Qty"]),
             ])
         product_table = Table(table_data, colWidths=[31 * mm, 49 * mm, 85 * mm, 13 * mm], repeatRows=1)
+        rental_widths = [width * mm for width in (31, 49, 68, 30)]
+        product_table = Table(table_data, colWidths=rental_widths, repeatRows=1, hAlign="CENTER")
     elif quote_output_type == "Summarized Quote":
 
         summary_df = (
@@ -577,8 +579,12 @@ def generate_pdf(
 
     ]))
 
+    if rental:
+        product_table.setStyle(TableStyle([("ALIGN", (-1, 1), (-1, -1), "CENTER")]))
     elements.append(product_table)
+    if not rental:
     elements.append(Spacer(1, 2))
+        elements.append(Spacer(1, 2))
     
 
     # =================================================
@@ -592,6 +598,7 @@ def generate_pdf(
             ["Total annual monitoring cost (incl. VAT)", f"R {rental['annual_incl_vat']:,.2f}"],
         ]
         total_widths = [83 * mm, 30 * mm]
+        total_widths = [sum(rental_widths[:-1]), rental_widths[-1]]
     else:
         total_rows = [
             ["Subtotal:", f"R {subtotal:,.2f}"],
@@ -600,6 +607,9 @@ def generate_pdf(
         ]
         total_widths = [24 * mm, 24 * mm]
     totals_table = Table(total_rows, colWidths=total_widths, hAlign="RIGHT")
+    totals_table = Table(
+        total_rows, colWidths=total_widths, hAlign="CENTER" if rental else "RIGHT"
+    )
 
     totals_table.setStyle(TableStyle([
         ("GRID", (0, 0), (-1, -1), 0.45, colors.grey),
